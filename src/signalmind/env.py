@@ -1,0 +1,133 @@
+"""Environment factory: one place that builds every environment from a config.
+
+Baselines, training and evaluation all call the functions here, so they are
+guaranteed to use the same signal timings, observation and reward.
+
+A config is a plain dictionary (normally loaded from a YAML file in ``configs/``)::
+
+    cfg = {
+        "scenario": "ingolstadt1",
+        "signal": {"delta_time": 5, "yellow_time": 3, "min_green": 10, "max_green": 60},
+        "observation": {"forecast": "none", "sensor_dropout": 0.0},
+        "reward": {"type": "combined", "wait": 1.0, "pressure": 0.0},
+    }
+
+Only ``scenario`` is required; everything else has a default.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import signalmind  # noqa: F401  (sets SUMO_HOME before sumo_rl is imported)
+import sumo_rl
+from sumo_rl import SumoEnvironment
+
+from .observations import make_observation_class
+from .rewards import RewardWeights, make_combined_reward
+from .scenarios import get_scenario
+
+
+def build_env_kwargs(cfg: dict[str, Any], seed: int | None = None, out_csv: str | None = None) -> dict[str, Any]:
+    """Translate a project config into keyword arguments for sumo-rl.
+
+    Args:
+        cfg: Project config dictionary (see module docstring).
+        seed: SUMO random seed. ``None`` means a random seed each episode.
+        out_csv: If given, sumo-rl writes per-step metrics to ``<out_csv>_conn0_ep<N>.csv``.
+
+    Returns:
+        dict: Keyword arguments accepted by ``sumo_rl.SumoEnvironment``.
+    """
+    sc = get_scenario(cfg["scenario"])
+    sig = cfg.get("signal", {})
+    obs_cfg = cfg.get("observation", {})
+    rew_cfg = cfg.get("reward", {"type": "combined"})
+
+    if rew_cfg.get("type", "combined") == "combined":
+        weights = RewardWeights(**{k: v for k, v in rew_cfg.items() if k != "type"})
+        reward_fn = make_combined_reward(weights)
+    else:
+        reward_fn = rew_cfg["type"]  # a sumo-rl built-in, e.g. "diff-waiting-time"
+
+    return dict(
+        net_file=sc.net_file,
+        route_file=sc.route_file,
+        begin_time=sc.begin_time,
+        num_seconds=cfg.get("num_seconds", sc.num_seconds),
+        delta_time=sig.get("delta_time", 5),
+        yellow_time=sig.get("yellow_time", 3),
+        min_green=sig.get("min_green", 10),
+        max_green=sig.get("max_green", 60),
+        reward_fn=reward_fn,
+        observation_class=make_observation_class(
+            forecast_mode=obs_cfg.get("forecast", "none"),
+            dropout=obs_cfg.get("sensor_dropout", 0.0),
+            seed=seed,
+        ),
+        sumo_seed=seed if seed is not None else "random",
+        use_gui=cfg.get("gui", False),
+        out_csv_name=out_csv,
+        sumo_warnings=False,
+        time_to_teleport=cfg.get("time_to_teleport", 300),
+    )
+
+
+def make_single_env(cfg: dict[str, Any], seed: int | None = None, out_csv: str | None = None, **overrides):
+    """Build a Gymnasium environment for a scenario with ONE traffic light.
+
+    Use this with Stable-Baselines3 (PPO, DQN) on ``toy``, ``ingolstadt1`` or ``cologne1``.
+    ``reset()`` returns ``(obs, info)`` and ``step()`` returns
+    ``(obs, reward, terminated, truncated, info)``.
+
+    Args:
+        cfg: Project config dictionary.
+        seed: SUMO random seed.
+        out_csv: Optional prefix for sumo-rl's per-step CSV output.
+        **overrides: Extra ``SumoEnvironment`` arguments, e.g. ``additional_sumo_cmd``.
+
+    Returns:
+        SumoEnvironment: A single-agent Gymnasium environment.
+    """
+    kw = build_env_kwargs(cfg, seed, out_csv)
+    kw.update(overrides)
+    return SumoEnvironment(single_agent=True, **kw)
+
+
+def make_dict_env(cfg: dict[str, Any], seed: int | None = None, fixed_ts: bool = False, **overrides):
+    """Build a multi-agent environment that uses dictionaries keyed by traffic-light ID.
+
+    This is what the baselines and the evaluation code use, for any scenario.
+    ``reset()`` returns ``obs_dict`` and ``step(actions_dict)`` returns
+    ``(obs_dict, reward_dict, done_dict, info)``.
+
+    Args:
+        cfg: Project config dictionary.
+        seed: SUMO random seed.
+        fixed_ts: If True, ignore actions and follow the fixed-time plan in the network file.
+        **overrides: Extra ``SumoEnvironment`` arguments.
+
+    Returns:
+        SumoEnvironment: A multi-agent environment.
+    """
+    kw = build_env_kwargs(cfg, seed)
+    kw.update(overrides)
+    return SumoEnvironment(single_agent=False, fixed_ts=fixed_ts, **kw)
+
+
+def make_parallel_env(cfg: dict[str, Any], seed: int | None = None, **overrides):
+    """Build a PettingZoo *parallel* environment for multi-agent RL training.
+
+    Use this for corridors and regions (``ingolstadt7``, ``cologne8``, ...).
+
+    Args:
+        cfg: Project config dictionary.
+        seed: SUMO random seed.
+        **overrides: Extra ``SumoEnvironment`` arguments.
+
+    Returns:
+        pettingzoo.ParallelEnv: The multi-agent environment.
+    """
+    kw = build_env_kwargs(cfg, seed)
+    kw.update(overrides)
+    return sumo_rl.parallel_env(**kw)

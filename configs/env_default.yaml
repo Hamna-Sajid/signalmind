@@ -1,0 +1,23 @@
+# Default environment settings shared by every experiment.
+# Other configs should copy these blocks
+# so that baselines and RL agents are always compared on the same environment.
+
+scenario: ingolstadt1        # toy | ingolstadt1 | ingolstadt7 | ingolstadt21 | cologne1 | cologne3 | cologne8
+
+signal:
+  delta_time: 5              # seconds between agent decisions
+  yellow_time: 3             # yellow shown when a phase changes
+  min_green: 10              # a phase cannot be switched before this many seconds
+  max_green: 60              # used to normalise "time in phase" (not yet enforced - see ROADMAP)
+
+observation:
+  forecast: none             # none | oracle | learned   (experiment E3)
+  sensor_dropout: 0.0        # 0.0-1.0, share of lane sensors that fail (experiment E7)
+
+reward:
+  type: combined             # "combined" or a sumo-rl built-in such as diff-waiting-time
+  wait: 1.0                  # weight on change in waiting time
+  pressure: 0.0              # weight on intersection pressure
+  switch: 0.0                # penalty per phase switch
+  fair: 0.0                  # penalty when someone waits longer than fair_cap seconds
+  spill: 0.0                 # penalty per exit lane that is almost full
