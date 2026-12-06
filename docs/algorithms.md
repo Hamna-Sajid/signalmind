@@ -123,7 +123,44 @@ error loss weighted by `vf_coef`.
 | Stability | Sensitive to target update and epsilon schedule | Robust because of clipping |
 | Exploration | Epsilon-greedy | Sampling from the policy plus entropy bonus |
 
-## 5. Protocol that keeps the comparison fair
+## 5. Shared policy for several junctions (experiment E5)
+
+`ingolstadt7` has 7 traffic lights. Instead of training 7 separate networks, one
+PPO network controls all of them (parameter sharing). Each junction still learns
+from its own reward, so this is *independent learning with a shared network*:
+every junction adds experience to the same weights, which gives 7 times more data
+per simulated hour than a single junction would.
+
+The junctions differ in size (observations of 28 to 49 numbers, 2 or 3 green
+phases), so `src/signalmind/multiagent.py` brings them to a common shape:
+
+* **Observation padding.** Each observation is filled with zeros up to the longest
+  one (49). A one-hot junction ID (7 numbers) is appended, because after padding
+  the same position can mean different lanes at different junctions. The ID lets
+  the network learn junction-specific behaviour. The network input has 56 numbers.
+* **Action mapping.** The shared action space has 3 actions (the most phases at
+  any junction). At a junction with only 2 phases, action 2 is mapped to phase
+  `2 % 2 = 0`, so every output is a valid phase.
+
+`SharedPolicyVecEnv` presents the PettingZoo environment to Stable-Baselines3 as a
+vectorised environment with one slot per junction, so standard PPO trains on it
+without changes. Because all junctions decide at the same moment, one
+simulation step yields 7 transitions. `timesteps` therefore counts one step per
+junction: one episode of 720 decisions is 5 040 steps.
+
+| Hyperparameter (`configs/ppo_ingolstadt7_shared.yaml`) | Value | Why |
+|---|---|---|
+| timesteps | 500 000 | About 100 episodes |
+| n_steps | 512 | Per junction, so 3 584 samples per update |
+| batch_size | 256 | Larger batches for the larger update |
+| net_arch | [128, 128] | One network serves 7 different junctions |
+| other settings | as single-junction PPO | |
+
+Coordinated agents for E5 add each neighbour's phase and queue to the
+observation (Member 1, `observations.py`). The shared policy works unchanged with
+that because padding adapts to any observation length.
+
+## 6. Protocol that keeps the comparison fair
 
 * Each configuration is trained with 5 seeds (`train_seeds: [0, 1, 2, 3, 4]`).
   The seed sets SUMO's random numbers and the network's initial weights.
@@ -137,10 +174,12 @@ error loss weighted by `vf_coef`.
 * Results are reported as mean and standard deviation, including the cases where
   RL loses to max-pressure.
 
-## 6. Commands
+## 7. Commands
 
     python scripts/train.py --config configs/ppo_ingolstadt1.yaml --all-seeds --libsumo
     python scripts/train.py --config configs/dqn_ingolstadt1.yaml --all-seeds --libsumo
     python scripts/evaluate_agent.py --config configs/ppo_ingolstadt1.yaml --baselines
     python scripts/evaluate_agent.py --config configs/dqn_ingolstadt1.yaml
     python scripts/plot_curves.py --runs results/ppo_ingolstadt1 results/dqn_ingolstadt1 --out docs/figures/curves_ingolstadt1.png
+    python scripts/train_multi.py --config configs/ppo_ingolstadt7_shared.yaml --all-seeds --libsumo
+    python scripts/evaluate_agent.py --config configs/ppo_ingolstadt7_shared.yaml --baselines

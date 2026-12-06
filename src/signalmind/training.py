@@ -147,7 +147,8 @@ class EpisodeLogger(BaseCallback):
     """Write one CSV row and TensorBoard entry per finished training episode.
 
     Columns of the CSV: ``timesteps`` (total steps so far), ``episode``,
-    ``reward`` (sum of rewards), ``length`` (decisions), ``mean_wait``
+    ``reward`` (sum over the episode of the reward per junction; with several
+    junctions the step reward is averaged over them), ``length`` (decisions), ``mean_wait``
     (average over steps of the mean waiting time of all vehicles, seconds) and
     ``mean_queue`` (average number of stopped vehicles). ``mean_wait`` is a
     cheap training-time signal; the official delay comes from
@@ -187,8 +188,8 @@ class EpisodeLogger(BaseCallback):
         Returns:
             bool: Always ``True`` (never stop training early).
         """
-        info = self.locals["infos"][0]
-        self._reward += float(self.locals["rewards"][0])
+        info = self.locals["infos"][0]  # system-wide values are the same in every slot
+        self._reward += float(np.mean(self.locals["rewards"]))
         self._waits.append(float(info.get("system_mean_waiting_time", 0.0)))
         self._queues.append(float(info.get("system_total_stopped", 0.0)))
         if self.locals["dones"][0]:

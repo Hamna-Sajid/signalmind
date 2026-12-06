@@ -3,7 +3,9 @@
 Every saved model in ``results/<run_name>/seed*/model.zip`` is run on the
 evaluation seeds of the config (seeds never used for training) through
 ``signalmind.evaluate.evaluate_controller``, so the numbers are directly
-comparable with ``scripts/run_baselines.py``.
+comparable with ``scripts/run_baselines.py``. Configs with a ``multiagent``
+block (shared policies from ``scripts/train_multi.py``) are evaluated with the
+same observation padding and action mapping that was used in training.
 
 Examples::
 
@@ -75,6 +77,7 @@ def main():
 
     from signalmind.baselines import POLICIES
     from signalmind.evaluate import evaluate_controller
+    from signalmind.multiagent import make_shared_act_fn
     from signalmind.training import load_config, load_model, make_act_fn
 
     args = parse_args()
@@ -92,7 +95,11 @@ def main():
 
     rows = []
     for train_seed, path in models:
-        act_fn = make_act_fn(load_model(path, algo))
+        model = load_model(path, algo)
+        if "multiagent" in cfg:
+            act_fn = make_shared_act_fn(model, agent_id=cfg["multiagent"].get("agent_id", True))
+        else:
+            act_fn = make_act_fn(model)
         for seed in seeds:
             m = evaluate_controller(cfg, algo, seed, act_fn)
             m["train_seed"] = train_seed
