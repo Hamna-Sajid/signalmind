@@ -121,7 +121,9 @@ def evaluate_controller(cfg: dict, controller: str, seed: int, act_fn: Optional[
     """
     from .env import make_dict_env
 
-    trip = tripinfo_path(controller, seed)
+    # Scenario and process ID in the name keep runs that execute at the same time
+    # (e.g. two experiment scripts) from overwriting each other's file.
+    trip = tripinfo_path(f"{cfg['scenario']}_{controller}_p{os.getpid()}", seed)
     if os.path.exists(trip):
         os.remove(trip)
     env = make_dict_env(
@@ -129,5 +131,7 @@ def evaluate_controller(cfg: dict, controller: str, seed: int, act_fn: Optional[
     )
     metrics = run_episode(env, None if controller == "fixed_time" else act_fn)
     metrics.update(parse_tripinfo(trip))
+    if os.path.exists(trip):  # metrics are read; the file is no longer needed
+        os.remove(trip)
     metrics.update(controller=controller, seed=seed, scenario=cfg["scenario"])
     return metrics
