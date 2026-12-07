@@ -223,28 +223,52 @@ have long queues", and not exact timings. The results show how far that goes.
 All numbers are means over 5 trained models x 5 unseen evaluation seeds (100 to
 104); baselines run on the same seeds. Full tables are in `docs/figures/`.
 
-**E1/E2, `ingolstadt1` (mean delay in seconds):** fixed-time 27.6, max-pressure
-13.3, **PPO 12.8**, DQN 14.9. PPO beats max-pressure on 4 of 5 seeds; DQN is worse
-than max-pressure on every seed and less stable during training.
+All runs below use the maximum-green rule (60 s) and the sorted exit-lane
+order (Member 1, `wrappers.py` and `observations.py`). Baselines for every
+scenario are in `docs/figures/baselines_summary.md`.
 
-**E5, `ingolstadt7` shared policy (mean delay in seconds):**
+**E1/E2, `ingolstadt1` (mean delay in seconds, mean ± std over the 5 trained models):**
+
+| Controller | Mean delay | Max wait | Vehicles arrived |
+|---|---|---|---|
+| Fixed-time | 27.6 ± 0.4 | 212 | 1 690 |
+| Max-pressure | 13.4 ± 0.5 | 122 | 1 700 |
+| PPO | 13.7 ± 0.9 | 139 | 1 700 |
+| DQN | **13.2 ± 1.1** | **119** | 1 700 |
+
+Both algorithms halve the fixed-time delay and reach max-pressure level. DQN is
+slightly better than max-pressure on average (it wins 16 of 25 model-seed pairs,
+PPO 7 of 25), but its five models differ more (12.2 to 14.5 s), so the
+difference between the three is within about one standard deviation. Before
+the max-green rule and the fixed lane order, PPO was at 12.8 and DQN at 14.9:
+DQN gained most from the stable lane order. Training curves:
+`docs/figures/curves_ingolstadt1.png`.
+
+**E5, `ingolstadt7`, independent versus coordinated agents (shared policy, mean delay in seconds):**
 
 | Controller | Mean delay | Vehicles arrived | Max wait |
 |---|---|---|---|
-| Fixed-time | 107.5 | 2 791 | 1 075 |
-| Max-pressure | **33.6** | 2 769 | 640 |
-| Shared PPO, first run (final weights) | 44.1 | 2 655 | 1 234 |
-| Shared PPO v2 (lr 1e-4, best checkpoint) | 37.2 | 2 736 | 1 949 |
-| Shared PPO v2, final weights | 39.5 | 2 799 | 783 |
-| Shared PPO, block layout (best checkpoint) | 37.1 | **2 890** | **619** |
+| Fixed-time | 107.5 ± 10.6 | 2 791 | 1 075 |
+| Max-pressure | **34.6 ± 0.4** | 2 775 | 657 |
+| Independent PPO (v2), best checkpoint | 38.8 ± 1.2 | 2 804 | **599** |
+| Independent PPO (v2), final weights | 39.5 ± 1.5 | 2 803 | 590 |
+| Coordinated PPO (neighbour phases and queues), best checkpoint | 38.0 ± 2.3 | 2 820 | 1 162 |
+| Coordinated PPO, final weights | 38.6 ± 1.4 | **2 831** | 610 |
 
-The second attempt removed the bad seed of the first run (all seeds now 35 to 39 s)
-and cut the delay by 16 %, but max-pressure is still about 10 % better on mean
-delay. Choosing the checkpoint by mean delay alone can pick policies that make a
-few vehicles wait very long (max wait 1 949 s); the fairness reward term (E4) is
-the intended fix.
+Every PPO variant is about 64 % better than fixed-time and lets slightly more
+vehicles finish than max-pressure, but max-pressure still has about 10 % less
+mean delay. Adding the neighbours' phases and queues (`observation.neighbours`)
+lowers the delay by under 1 s, which is within the spread between seeds; it
+does not yet give the coordination gain hoped for. The best coordinated
+checkpoint of one model (seed 2) lets a few vehicles wait very long (max wait
+above 2 000 s), which is why its average max wait is high; the fairness reward
+term (E4) is the intended fix. Training curves:
+`docs/figures/curves_ingolstadt7_independent_vs_coordinated.png`.
 
-**E8, trained on Ingolstadt, tested on Cologne without retraining (mean delay in seconds):**
+Earlier runs without the max-green rule, for reference: first shared run 44.1 s,
+v2 best 37.2 s (max wait 1 949 s), block-layout model 37.1 s.
+
+**E8, trained on Ingolstadt, tested on Cologne without retraining (mean delay in seconds; runs made before the max-green rule):**
 
 | Test network | Fixed-time | Max-pressure | Transferred PPO |
 |---|---|---|---|
@@ -258,8 +282,8 @@ Counting the chosen phases shows why: on `cologne1` the policies pick one phase
 almost all the time (for example phase 0 in 237 of 240 decisions), so the other
 approaches are never served. On Ingolstadt the same models use every phase. Phase
 numbers and lane order mean different things on another network, so the
-learned rules do not carry over. A max-green rule (Member 1, `wrappers.py`) would
-prevent the starvation.
+learned rules do not carry over. The max-green rule (Member 1, `wrappers.py`)
+now prevents this starvation; repeating E8 with it switched on is the next step.
 
 ## 9. Protocol that keeps the comparison fair
 
