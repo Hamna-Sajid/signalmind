@@ -13,6 +13,10 @@ mean_wait          average time spent standing still (seconds)
 max_wait           longest standing time of any vehicle (fairness)
 mean_stops         average number of stops per vehicle
 mean_queue         average number of stopped vehicles in the network
+
+With stress-pack emergency vehicles (``stress.emergency_per_hour``) also:
+emergency_arrived, emergency_travel_time and emergency_delay (their mean
+trip duration and time loss in seconds).
 """
 
 from __future__ import annotations
@@ -22,6 +26,8 @@ import xml.etree.ElementTree as ET
 from typing import Callable, Optional
 
 import numpy as np
+
+from .stress import EMERGENCY
 
 
 def tripinfo_path(tag: str, seed: int, folder: str = os.path.join("results", "_tripinfo")) -> str:
@@ -72,7 +78,7 @@ def parse_tripinfo(path: str) -> dict[str, float]:
     loss = np.array([float(t.get("timeLoss")) for t in trips])
     wait = np.array([float(t.get("waitingTime")) for t in trips])
     stops = np.array([float(t.get("waitingCount")) for t in trips])
-    return {
+    metrics = {
         "arrived": len(trips),
         "mean_travel_time": float(duration.mean()),
         "mean_delay": float(loss.mean()),
@@ -80,6 +86,12 @@ def parse_tripinfo(path: str) -> dict[str, float]:
         "max_wait": float(wait.max()),
         "mean_stops": float(stops.mean()),
     }
+    ev = [t for t in trips if t.get("vType") == EMERGENCY]
+    if ev:  # emergency vehicles of the stress pack (experiment E9)
+        metrics["emergency_arrived"] = len(ev)
+        metrics["emergency_travel_time"] = float(np.mean([float(t.get("duration")) for t in ev]))
+        metrics["emergency_delay"] = float(np.mean([float(t.get("timeLoss")) for t in ev]))
+    return metrics
 
 
 def run_episode(env, act_fn: Optional[Callable] = None) -> dict[str, float]:

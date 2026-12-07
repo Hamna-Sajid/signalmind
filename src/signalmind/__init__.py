@@ -12,6 +12,7 @@ observations  What each agent sees (state).
 rewards       How each agent is scored (reward).
 forecast      Route forecast: vehicles about to arrive at a junction.
 baselines     Non-RL controllers (max-pressure, random).
+stress        Mixed-traffic stress pack (demand, two-wheelers, violators, blockages, emergency).
 evaluate      Runs an episode and collects the performance metrics.
 """
 

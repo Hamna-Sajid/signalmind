@@ -29,3 +29,14 @@ reward:
   emergency: 0.0             # penalty while an emergency vehicle is stopped at the junction (E9)
   # occupancy:               # people per vehicle class for the person term (defaults in rewards.py)
   #   bus: 30
+
+stress:                      # mixed-traffic stress pack (src/signalmind/stress.py); defaults change nothing
+  demand_scale: 1.0          # E6: 0.5 off-peak, 1.0 normal, 1.5 peak, 2.0 oversaturated
+  motorcycle_share: 0.0      # share of passenger cars turned into motorcycles
+  rickshaw_share: 0.0        # share of passenger cars turned into auto-rickshaws
+  sublane: true              # lane-free driving for two-wheelers (SUMO sublane model)
+  violator_share: 0.0        # share of passenger cars that drive into early red
+  violator_red_time: 3       # seconds into red that a violator still drives on
+  blockages_per_hour: 0      # random vehicles stopping in a lane
+  blockage_duration: 60      # seconds each blockage lasts
+  emergency_per_hour: 0      # E9: emergency vehicles inserted into the traffic

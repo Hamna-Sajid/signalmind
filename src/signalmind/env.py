@@ -11,12 +11,17 @@ A config is a plain dictionary (normally loaded from a YAML file in ``configs/``
                    "enforce_max_green": True},
         "observation": {"forecast": "none", "sensor_dropout": 0.0, "neighbours": False},
         "reward": {"type": "combined", "wait": 1.0, "pressure": 0.0},
+        "stress": {"demand_scale": 1.0, "violator_share": 0.0},  # see stress.py
     }
 
 Only ``scenario`` is required; everything else has a default. By default
 (``signal.enforce_max_green: true``) every environment built here switches a
 phase that has been green for ``max_green`` seconds (see ``wrappers.py``); set
 it to ``false`` only to reproduce runs made before this rule existed.
+
+The ``stress`` section (see ``stress.py``) adds the mixed-traffic stress pack:
+demand scaling, motorcycles and rickshaws, red-light violators, lane blockages
+and emergency vehicles. Without it the scenarios run unchanged.
 """
 
 from __future__ import annotations
@@ -30,6 +35,7 @@ from sumo_rl import SumoEnvironment
 from .observations import make_observation_class
 from .rewards import RewardWeights, make_combined_reward
 from .scenarios import get_scenario
+from .stress import StressConfig, apply_stress, merge_sumo_cmd, sumo_args
 from .wrappers import enforce_max_green
 
 
@@ -77,7 +83,44 @@ def build_env_kwargs(cfg: dict[str, Any], seed: int | None = None, out_csv: str 
         out_csv_name=out_csv,
         sumo_warnings=False,
         time_to_teleport=cfg.get("time_to_teleport", 300),
+        additional_sumo_cmd=merge_sumo_cmd(sumo_args(StressConfig.from_cfg(cfg))),
     )
+
+
+def _with_overrides(kw: dict[str, Any], overrides: dict[str, Any]) -> dict[str, Any]:
+    """Apply caller overrides to the sumo-rl arguments.
+
+    ``additional_sumo_cmd`` is joined with the stress-pack options instead of
+    replacing them, so e.g. the evaluation's tripinfo output and the stress pack
+    can be used together.
+
+    Args:
+        kw: Arguments from :func:`build_env_kwargs`.
+        overrides: Extra arguments from the caller.
+
+    Returns:
+        dict: The combined arguments.
+    """
+    overrides = dict(overrides)
+    extra = overrides.pop("additional_sumo_cmd", None)
+    kw = {**kw, **overrides}
+    kw["additional_sumo_cmd"] = merge_sumo_cmd(kw.get("additional_sumo_cmd"), extra)
+    return kw
+
+
+def _finish(sumo_env, cfg: dict[str, Any]):
+    """Add the maximum-green rule and the stress-pack events to a ``SumoEnvironment``.
+
+    Args:
+        sumo_env: The environment.
+        cfg: Project config dictionary.
+
+    Returns:
+        SumoEnvironment: The same object.
+    """
+    if _max_green_on(cfg):
+        enforce_max_green(sumo_env)
+    return apply_stress(sumo_env, cfg)
 
 
 def _max_green_on(cfg: dict[str, Any]) -> bool:
@@ -108,10 +151,8 @@ def make_single_env(cfg: dict[str, Any], seed: int | None = None, out_csv: str |
     Returns:
         SumoEnvironment: A single-agent Gymnasium environment.
     """
-    kw = build_env_kwargs(cfg, seed, out_csv)
-    kw.update(overrides)
-    env = SumoEnvironment(single_agent=True, **kw)
-    return enforce_max_green(env) if _max_green_on(cfg) else env
+    kw = _with_overrides(build_env_kwargs(cfg, seed, out_csv), overrides)
+    return _finish(SumoEnvironment(single_agent=True, **kw), cfg)
 
 
 def make_dict_env(cfg: dict[str, Any], seed: int | None = None, fixed_ts: bool = False, **overrides):
@@ -130,10 +171,8 @@ def make_dict_env(cfg: dict[str, Any], seed: int | None = None, fixed_ts: bool =
     Returns:
         SumoEnvironment: A multi-agent environment.
     """
-    kw = build_env_kwargs(cfg, seed)
-    kw.update(overrides)
-    env = SumoEnvironment(single_agent=False, fixed_ts=fixed_ts, **kw)
-    return enforce_max_green(env) if _max_green_on(cfg) else env
+    kw = _with_overrides(build_env_kwargs(cfg, seed), overrides)
+    return _finish(SumoEnvironment(single_agent=False, fixed_ts=fixed_ts, **kw), cfg)
 
 
 def make_parallel_env(cfg: dict[str, Any], seed: int | None = None, **overrides):
@@ -149,9 +188,7 @@ def make_parallel_env(cfg: dict[str, Any], seed: int | None = None, **overrides)
     Returns:
         pettingzoo.ParallelEnv: The multi-agent environment.
     """
-    kw = build_env_kwargs(cfg, seed)
-    kw.update(overrides)
+    kw = _with_overrides(build_env_kwargs(cfg, seed), overrides)
     env = sumo_rl.parallel_env(**kw)
-    if _max_green_on(cfg):
-        enforce_max_green(env.unwrapped.env)
+    _finish(env.unwrapped.env, cfg)
     return env
