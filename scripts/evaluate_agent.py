@@ -55,7 +55,10 @@ def parse_args():
                    help="test on another scenario than the one trained on (experiment E8)")
     p.add_argument("--checkpoint", choices=["final", "best"], default="final",
                    help="model.zip (end of training) or best_model.zip (best on the validation seed)")
-    p.add_argument("--baselines", action="store_true", help="also run fixed-time and max-pressure")
+    p.add_argument("--baselines", action="store_true", help="also run the baseline controllers")
+    p.add_argument("--baselines-only", action="store_true", help="run only the baselines (no trained models)")
+    p.add_argument("--controllers", nargs="+", default=["fixed_time", "max_pressure"],
+                   help="baseline controllers to run with --baselines (names from signalmind.baselines)")
     p.add_argument("--out", default=None, help="output CSV (default: results/<run_name>/eval.csv)")
     return p.parse_args()
 
@@ -102,8 +105,8 @@ def main():
     seeds = args.seeds or cfg.get("eval_seeds", [100, 101, 102, 103, 104])
     algo = cfg.get("algo", "ppo")
 
-    models = find_models(cfg, args.model, args.checkpoint)
-    if not models:
+    models = [] if args.baselines_only else find_models(cfg, args.model, args.checkpoint)
+    if not models and not args.baselines_only:
         sys.exit(f"No {args.checkpoint} models found in results/{cfg['run_name']}/seed*/ - train first.")
 
     rows = []
@@ -121,8 +124,8 @@ def main():
             rows.append(m)
             print({k: (round(v, 2) if isinstance(v, float) else v) for k, v in m.items()})
 
-    if args.baselines:
-        for controller in ["fixed_time", "max_pressure"]:
+    if args.baselines or args.baselines_only:
+        for controller in args.controllers:
             policy = POLICIES.get(controller)
             act_fn = (lambda env, obs, f=policy: f(env)) if policy else None
             for seed in seeds:
