@@ -35,11 +35,14 @@ neighbour has just released.
 
 from __future__ import annotations
 
+import os
+
 import numpy as np
 from gymnasium import spaces
 from sumo_rl.environment.observations import ObservationFunction
 
 from .forecast import forecast
+from .forecaster import TurnRatioModel
 
 #: Cache of neighbour maps, keyed by the network's traffic-light IDs and the distance.
 _NEIGHBOUR_CACHE: dict[tuple, dict[str, list[str]]] = {}
@@ -102,7 +105,8 @@ def neighbour_map(sumo, max_dist: float = 500.0) -> dict[str, list[str]]:
 
 
 def make_observation_class(forecast_mode: str = "none", dropout: float = 0.0, seed: int | None = None,
-                           neighbours: bool = False, neighbour_distance: float = 500.0):
+                           neighbours: bool = False, neighbour_distance: float = 500.0,
+                           forecast_model: str | None = None):
     """Create an observation class with the chosen forecast mode, sensor dropout and neighbour option.
 
     sumo-rl wants a *class* (it creates one object per traffic signal), so this
@@ -114,11 +118,23 @@ def make_observation_class(forecast_mode: str = "none", dropout: float = 0.0, se
         seed: Seed for the dropout random numbers, for repeatable experiments.
         neighbours: Append each neighbouring junction's phase and queue.
         neighbour_distance: Longest road distance in metres between two neighbours.
+        forecast_model: JSON file of the turn-ratio model, for the ``"learned"`` forecast
+            (written by ``scripts/train_forecaster.py``).
 
     Returns:
         type: A subclass of ``sumo_rl`` ``ObservationFunction``.
+
+    Raises:
+        FileNotFoundError: If the learned forecast is chosen and the model file is missing.
     """
     rng = np.random.default_rng(seed)
+    model = None
+    if forecast_mode == "learned":
+        if not forecast_model or not os.path.exists(forecast_model):
+            raise FileNotFoundError(
+                f"Forecast model {forecast_model!r} not found. Run scripts/collect_turn_data.py and "
+                "scripts/train_forecaster.py for this scenario first.")
+        model = TurnRatioModel.load(forecast_model)
 
     class ExtendedObservation(ObservationFunction):
         """sumo-rl default observation plus exit density, time in phase, route forecast and neighbours."""
@@ -130,6 +146,7 @@ def make_observation_class(forecast_mode: str = "none", dropout: float = 0.0, se
                 ts: The ``sumo_rl`` ``TrafficSignal`` this observation belongs to.
             """
             super().__init__(ts)
+            self.forecast_cache: dict = {}
             self.neighbours = neighbour_map(ts.sumo, neighbour_distance).get(ts.id, []) if neighbours else []
 
         def _exit_density(self) -> list[float]:
@@ -175,7 +192,7 @@ def make_observation_class(forecast_mode: str = "none", dropout: float = 0.0, se
             queue = ts.get_lanes_queue()
             out_density = self._exit_density()
             t_in_phase = [min(1.0, ts.time_since_last_phase_change / max(1, ts.max_green))]
-            fc = forecast(ts, forecast_mode)
+            fc = forecast(ts, forecast_mode, model, self.forecast_cache)
 
             if dropout > 0:  # a failed sensor reports zero
                 mask = (rng.random(len(ts.lanes)) >= dropout).astype(float)

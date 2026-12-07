@@ -14,6 +14,7 @@ signal:
 
 observation:
   forecast: none             # none | oracle | learned   (experiment E3)
+  forecast_model: results/forecaster/{scenario}.json  # used by "learned" (scripts/train_forecaster.py)
   sensor_dropout: 0.0        # 0.0-1.0, share of lane sensors that fail (experiment E7)
   neighbours: false          # true: add each neighbouring junction's phase and queue (experiment E5)
   neighbour_distance: 500    # metres of road within which two junctions count as neighbours

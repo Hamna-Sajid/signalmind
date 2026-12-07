@@ -71,6 +71,8 @@ def build_env_kwargs(cfg: dict[str, Any], seed: int | None = None, out_csv: str 
             seed=seed,
             neighbours=obs_cfg.get("neighbours", False),
             neighbour_distance=obs_cfg.get("neighbour_distance", 500.0),
+            forecast_model=obs_cfg.get("forecast_model", "results/forecaster/{scenario}.json").format(
+                scenario=cfg["scenario"]),
         ),
         sumo_seed=seed if seed is not None else "random",
         use_gui=cfg.get("gui", False),
