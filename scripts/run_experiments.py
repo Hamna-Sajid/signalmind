@@ -28,7 +28,10 @@ condition of E6, E7 and E9. Note that sensor dropout only affects what the RL
 agents observe; the baselines read the true state.
 
 The script is resumable: a model or evaluation whose output already exists is
-skipped (``--force`` redoes evaluations). Jobs run in parallel, each in its own
+skipped (``--force`` redoes evaluations), and so is a training run whose folder
+was written to in the last few minutes, because another process is still
+training it. So the script can be stopped and started again with a different
+``--jobs`` while earlier training processes finish on their own. Jobs run in parallel, each in its own
 process with a log in ``results/logs/experiments/``. The learned forecast (E3)
 needs ``results/forecaster/ingolstadt1.json``; if it is missing it is made first
 with ``collect_turn_data.py`` and ``train_forecaster.py``.
@@ -74,6 +77,8 @@ PY = sys.executable
 #: Baseline controllers run under each condition (names from ``signalmind.baselines``).
 BASELINES = ["fixed_time", "actuated_30", "max_pressure"]
 #: Metrics shown in the summary tables.
+#: A seed folder written to within this many minutes is treated as still being trained elsewhere.
+BUSY_MINUTES = 10
 METRICS = ["mean_delay", "mean_wait", "max_wait", "mean_queue", "arrived",
            "emergency_travel_time", "emergency_delay"]
 
@@ -274,6 +279,23 @@ def write_config(cfg: dict, name: str, prefix: str) -> str:
     return path
 
 
+def busy(seed_dir: str, minutes: float = BUSY_MINUTES) -> bool:
+    """Tell whether another process is still training into a seed folder.
+
+    Args:
+        seed_dir: Folder such as ``results/e3_learned/seed0``.
+        minutes: How recent the last write must be.
+
+    Returns:
+        bool: True if the folder has no final model yet but a file in it changed recently.
+    """
+    if not os.path.isdir(seed_dir) or os.path.exists(os.path.join(seed_dir, "model.zip")):
+        return False
+    newest = max((os.path.getmtime(os.path.join(root, f)) for root, _dirs, files in os.walk(seed_dir)
+                  for f in files), default=0.0)
+    return time.time() - newest < minutes * 60
+
+
 def plan(exps: list[str], args) -> tuple[list[tuple], list[tuple]]:
     """List the training and evaluation jobs that still have to run.
 
@@ -297,7 +319,7 @@ def plan(exps: list[str], args) -> tuple[list[tuple], list[tuple]]:
             if needs_training(spec, args.prefix):
                 for seed in args.seeds or cfg.get("train_seeds", [0, 1, 2, 3, 4]):
                     model = os.path.join("results", cfg["run_name"], f"seed{seed}", "model.zip")
-                    if os.path.exists(model) or (cfg["run_name"], seed) in seen:
+                    if os.path.exists(model) or (cfg["run_name"], seed) in seen or busy(os.path.dirname(model)):
                         continue
                     seen.add((cfg["run_name"], seed))
                     cmd = [PY, script, "--config", cfg_path, "--seed", str(seed), *extra]
