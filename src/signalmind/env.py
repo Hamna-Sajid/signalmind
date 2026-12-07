@@ -8,14 +8,15 @@ A config is a plain dictionary (normally loaded from a YAML file in ``configs/``
     cfg = {
         "scenario": "ingolstadt1",
         "signal": {"delta_time": 5, "yellow_time": 3, "min_green": 10, "max_green": 60,
-                   "enforce_max_green": False},
+                   "enforce_max_green": True},
         "observation": {"forecast": "none", "sensor_dropout": 0.0, "neighbours": False},
         "reward": {"type": "combined", "wait": 1.0, "pressure": 0.0},
     }
 
-Only ``scenario`` is required; everything else has a default. With
-``signal.enforce_max_green: true`` every environment built here switches a
-phase that has been green for ``max_green`` seconds (see ``wrappers.py``).
+Only ``scenario`` is required; everything else has a default. By default
+(``signal.enforce_max_green: true``) every environment built here switches a
+phase that has been green for ``max_green`` seconds (see ``wrappers.py``); set
+it to ``false`` only to reproduce runs made before this rule existed.
 """
 
 from __future__ import annotations
@@ -86,9 +87,9 @@ def _max_green_on(cfg: dict[str, Any]) -> bool:
         cfg: Project config dictionary.
 
     Returns:
-        bool: ``signal.enforce_max_green`` (default ``False``).
+        bool: ``signal.enforce_max_green`` (default ``True``).
     """
-    return bool(cfg.get("signal", {}).get("enforce_max_green", False))
+    return bool(cfg.get("signal", {}).get("enforce_max_green", True))
 
 
 def make_single_env(cfg: dict[str, Any], seed: int | None = None, out_csv: str | None = None, **overrides):

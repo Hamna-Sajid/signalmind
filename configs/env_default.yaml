@@ -9,7 +9,8 @@ signal:
   yellow_time: 3             # yellow shown when a phase changes
   min_green: 10              # a phase cannot be switched before this many seconds
   max_green: 60              # longest green in seconds (also normalises "time in phase")
-  enforce_max_green: false   # true: switch a phase that has been green for max_green seconds
+  enforce_max_green: true    # switch a phase that has been green for max_green seconds (false only
+                             # to reproduce runs made before this rule existed)
 
 observation:
   forecast: none             # none | oracle | learned   (experiment E3)

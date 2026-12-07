@@ -43,8 +43,8 @@ def parse_args():
     p.add_argument("--seeds", type=int, nargs="+", default=[0], help="one run per seed")
     p.add_argument("--minutes", type=int, default=None, help="shorten the episode for quick tests")
     p.add_argument(
-        "--controllers", nargs="+", default=["fixed_time", "max_pressure", "actuated", "random"],
-        choices=["fixed_time", "max_pressure", "actuated", "random"],
+        "--controllers", nargs="+", default=["fixed_time", "max_pressure", "actuated", "actuated_30", "random"],
+        choices=["fixed_time", "max_pressure", "actuated", "actuated_30", "random"],
     )
     p.add_argument("--out", default=None, help="output CSV (default: results/baselines_<scenario>.csv)")
     return p.parse_args()

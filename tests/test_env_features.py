@@ -18,7 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 os.chdir(REPO_ROOT)
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from signalmind.baselines import actuated_policy  # noqa: E402
+from signalmind.baselines import actuated_30_policy, actuated_policy  # noqa: E402
 from signalmind.env import make_dict_env, make_parallel_env, make_single_env  # noqa: E402
 from signalmind.evaluate import evaluate_controller  # noqa: E402
 from signalmind.observations import neighbour_map  # noqa: E402
@@ -72,6 +72,8 @@ def test_actuated_baseline():
     assert set(actions) == set(env.ts_ids)
     for ts_id, a in actions.items():
         assert 0 <= a < env.traffic_signals[ts_id].num_green_phases
+    short = actuated_30_policy(env)
+    assert set(short) == set(env.ts_ids)
     env.close()
     m = evaluate_controller(dict(CFG, num_seconds=300), "actuated", seed=0,
                             act_fn=lambda env, obs: actuated_policy(env))
