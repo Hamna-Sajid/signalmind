@@ -12,6 +12,7 @@ signal:
   yellow_time: 3
   min_green: 10
   max_green: 60
+  enforce_max_green: true    # switch a phase after max_green seconds of green
 
 observation:
   forecast: none
