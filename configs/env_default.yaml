@@ -8,11 +8,15 @@ signal:
   delta_time: 5              # seconds between agent decisions
   yellow_time: 3             # yellow shown when a phase changes
   min_green: 10              # a phase cannot be switched before this many seconds
-  max_green: 60              # used to normalise "time in phase" (not yet enforced - see ROADMAP)
+  max_green: 60              # longest green in seconds (also normalises "time in phase")
+  enforce_max_green: true    # switch a phase that has been green for max_green seconds (false only
+                             # to reproduce runs made before this rule existed)
 
 observation:
   forecast: none             # none | oracle | learned   (experiment E3)
   sensor_dropout: 0.0        # 0.0-1.0, share of lane sensors that fail (experiment E7)
+  neighbours: false          # true: add each neighbouring junction's phase and queue (experiment E5)
+  neighbour_distance: 500    # metres of road within which two junctions count as neighbours
 
 reward:
   type: combined             # "combined" or a sumo-rl built-in such as diff-waiting-time
@@ -21,3 +25,7 @@ reward:
   switch: 0.0                # penalty per phase switch
   fair: 0.0                  # penalty when someone waits longer than fair_cap seconds
   spill: 0.0                 # penalty per exit lane that is almost full
+  person: 0.0                # weight on change in person-weighted waiting time (buses count more)
+  emergency: 0.0             # penalty while an emergency vehicle is stopped at the junction (E9)
+  # occupancy:               # people per vehicle class for the person term (defaults in rewards.py)
+  #   bus: 30
