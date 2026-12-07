@@ -8,11 +8,16 @@ signal:
   delta_time: 5              # seconds between agent decisions
   yellow_time: 3             # yellow shown when a phase changes
   min_green: 10              # a phase cannot be switched before this many seconds
-  max_green: 60              # used to normalise "time in phase" (not yet enforced - see ROADMAP)
+  max_green: 60              # longest green in seconds (also normalises "time in phase")
+  enforce_max_green: true    # switch a phase that has been green for max_green seconds (false only
+                             # to reproduce runs made before this rule existed)
 
 observation:
   forecast: none             # none | oracle | learned   (experiment E3)
+  forecast_model: results/forecaster/{scenario}.json  # used by "learned" (scripts/train_forecaster.py)
   sensor_dropout: 0.0        # 0.0-1.0, share of lane sensors that fail (experiment E7)
+  neighbours: false          # true: add each neighbouring junction's phase and queue (experiment E5)
+  neighbour_distance: 500    # metres of road within which two junctions count as neighbours
 
 reward:
   type: combined             # "combined" or a sumo-rl built-in such as diff-waiting-time
@@ -21,3 +26,18 @@ reward:
   switch: 0.0                # penalty per phase switch
   fair: 0.0                  # penalty when someone waits longer than fair_cap seconds
   spill: 0.0                 # penalty per exit lane that is almost full
+  person: 0.0                # weight on change in person-weighted waiting time (buses count more)
+  emergency: 0.0             # penalty while an emergency vehicle is stopped at the junction (E9)
+  # occupancy:               # people per vehicle class for the person term (defaults in rewards.py)
+  #   bus: 30
+
+stress:                      # mixed-traffic stress pack (src/signalmind/stress.py); defaults change nothing
+  demand_scale: 1.0          # E6: 0.5 off-peak, 1.0 normal, 1.5 peak, 2.0 oversaturated
+  motorcycle_share: 0.0      # share of passenger cars turned into motorcycles
+  rickshaw_share: 0.0        # share of passenger cars turned into auto-rickshaws
+  sublane: true              # lane-free driving for two-wheelers (SUMO sublane model)
+  violator_share: 0.0        # share of passenger cars that drive into early red
+  violator_red_time: 3       # seconds into red that a violator still drives on
+  blockages_per_hour: 0      # random vehicles stopping in a lane
+  blockage_duration: 60      # seconds each blockage lasts
+  emergency_per_hour: 0      # E9: emergency vehicles inserted into the traffic
