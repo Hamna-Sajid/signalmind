@@ -7,6 +7,9 @@ network can only serve all of them if everything is brought to a common size:
 * **Observations** are zero-padded to the longest observation in the network.
   Optionally a one-hot *junction ID* is appended so the shared network can tell
   the junctions apart (their padded vectors have different layouts).
+  For running a policy on a network it was not trained on (experiment E8),
+  *block padding* pads each part of the observation separately instead; see
+  :class:`PaddingSpec`.
 * **Actions** use the largest number of green phases. A junction with fewer
   phases maps an action that is too large back into range with modulo
   (``action % num_phases``), so every network output is a valid phase.
@@ -31,32 +34,99 @@ from gymnasium import spaces
 from stable_baselines3.common.vec_env import VecEnv
 
 
+#: Default multi-agent settings (the ``multiagent`` block of a config).
+DEFAULT_MA_CFG = {"agent_id": True, "padding": "end"}
+
+
+def junction_layout(ts) -> tuple[int, int, int]:
+    """Read the block sizes of one junction's observation.
+
+    The observation from ``observations.py`` is laid out as
+    ``phase(P) + can_switch(1) + density(L) + queue(L) + exit_density(O) + time_in_phase(1) + forecast(L)``.
+
+    Args:
+        ts: A ``sumo_rl`` ``TrafficSignal`` object.
+
+    Returns:
+        tuple: ``(P, L, O)``, the number of green phases, incoming lanes and exit lanes.
+    """
+    return ts.num_green_phases, len(ts.lanes), len(ts.out_lanes)
+
+
 class PaddingSpec:
     """Sizes and junction order needed to pad observations and map actions.
+
+    Two padding modes are available (``padding`` in the ``multiagent`` config block):
+
+    * ``"end"``: zeros are appended after each observation up to the longest one in
+      the network. Simple, but position *i* means different things at different
+      junctions, so it only suits training and testing on the same network.
+    * ``"blocks"``: each part of the observation (phases, lane densities, lane queues,
+      exit densities, forecast) is padded separately to a fixed size given in the
+      config (``max_phases``, ``max_lanes``, ``max_out_lanes``). Position *i* then
+      always means the same kind of value, which is needed to run a policy on a
+      network it was not trained on (experiment E8).
 
     Attributes:
         agents: Junction IDs in a fixed (sorted) order. The order defines the one-hot ID.
         obs_sizes: Observation length of each junction.
         n_actions: Number of green phases of each junction.
+        layouts: ``{junction_id: (P, L, O)}``; needed for ``"blocks"`` padding.
         obs_dim: Length of the padded observation (without the ID).
         max_actions: Size of the shared action space.
         agent_id: Whether a one-hot junction ID is appended.
+        mode: ``"end"`` or ``"blocks"``.
     """
 
-    def __init__(self, obs_sizes: dict[str, int], n_actions: dict[str, int], agent_id: bool = True):
+    def __init__(
+        self,
+        obs_sizes: dict[str, int],
+        n_actions: dict[str, int],
+        agent_id: bool = True,
+        layouts: dict[str, tuple[int, int, int]] | None = None,
+        ma_cfg: dict | None = None,
+    ):
         """Work out the common sizes.
 
         Args:
             obs_sizes: ``{junction_id: observation length}``.
             n_actions: ``{junction_id: number of green phases}``.
             agent_id: Append a one-hot junction ID to each observation.
+            layouts: ``{junction_id: (P, L, O)}``, required for ``"blocks"`` padding.
+            ma_cfg: The ``multiagent`` config block. Overrides ``agent_id`` when given.
+
+        Raises:
+            ValueError: If a junction does not fit the configured block sizes, or its
+                observation length does not match its layout.
         """
+        cfg = {**DEFAULT_MA_CFG, "agent_id": agent_id, **(ma_cfg or {})}
         self.agents = sorted(obs_sizes)
         self.obs_sizes = dict(obs_sizes)
         self.n_actions = dict(n_actions)
-        self.obs_dim = max(obs_sizes.values())
-        self.max_actions = max(n_actions.values())
-        self.agent_id = agent_id
+        self.layouts = dict(layouts or {})
+        self.agent_id = bool(cfg["agent_id"])
+        self.mode = cfg["padding"]
+
+        if self.mode == "blocks":
+            self.blocks = (cfg["max_phases"], cfg["max_lanes"], cfg["max_out_lanes"])
+            P, L, O = self.blocks
+            self.obs_dim = P + 1 + 3 * L + O + 1
+            for a in self.agents:
+                p, l, o = self.layouts[a]
+                if p > P or l > L or o > O:
+                    raise ValueError(f"Junction {a} has layout {(p, l, o)}, larger than max {self.blocks}.")
+                if obs_sizes[a] != p + 1 + 3 * l + o + 1:
+                    raise ValueError(
+                        f"Junction {a}: observation length {obs_sizes[a]} does not match layout {(p, l, o)}. "
+                        "Block padding assumes the observation layout of observations.py."
+                    )
+        elif self.mode == "end":
+            self.obs_dim = max(obs_sizes.values())
+        else:
+            raise ValueError(f"Unknown padding '{self.mode}'. Use 'end' or 'blocks'.")
+        self.max_actions = int(cfg.get("max_actions") or max(n_actions.values()))
+        if self.max_actions < max(n_actions.values()):
+            raise ValueError(f"max_actions={self.max_actions} is smaller than a junction's phase count.")
 
     @property
     def padded_dim(self) -> int:
@@ -80,9 +150,27 @@ class PaddingSpec:
         """Shared action space.
 
         Returns:
-            spaces.Discrete: One action per phase of the junction with the most phases.
+            spaces.Discrete: ``max_actions`` actions.
         """
         return spaces.Discrete(self.max_actions)
+
+    def _pad_blocks(self, agent: str, obs: np.ndarray, out: np.ndarray) -> None:
+        """Copy each part of the observation into its fixed slot of ``out``.
+
+        Args:
+            agent: Junction ID.
+            obs: The junction's own observation.
+            out: Zero vector of length :attr:`padded_dim`, filled in place.
+        """
+        p, l, o = self.layouts[agent]
+        P, L, O = self.blocks
+        src_sizes = [p, 1, l, l, o, 1, l]
+        dst_sizes = [P, 1, L, L, O, 1, L]
+        src = dst = 0
+        for n_src, n_dst in zip(src_sizes, dst_sizes):
+            out[dst : dst + n_src] = obs[src : src + n_src]
+            src += n_src
+            dst += n_dst
 
     def pad(self, agent: str, obs: np.ndarray) -> np.ndarray:
         """Bring one junction's observation to the shared size.
@@ -95,7 +183,10 @@ class PaddingSpec:
             np.ndarray: ``float32`` vector of length :attr:`padded_dim`.
         """
         out = np.zeros(self.padded_dim, dtype=np.float32)
-        out[: len(obs)] = obs
+        if self.mode == "blocks":
+            self._pad_blocks(agent, obs, out)
+        else:
+            out[: len(obs)] = obs
         if self.agent_id:
             out[self.obs_dim + self.agents.index(agent)] = 1.0
         return out
@@ -123,19 +214,23 @@ class SharedPolicyVecEnv(VecEnv):
     is stored in ``info["terminal_observation"]`` as Stable-Baselines3 expects.
     """
 
-    def __init__(self, par_env, agent_id: bool = True):
+    def __init__(self, par_env, ma_cfg: dict | None = None):
         """Wrap a parallel environment.
 
         Args:
             par_env: Environment from ``signalmind.env.make_parallel_env``.
-            agent_id: Append a one-hot junction ID to each observation.
+            ma_cfg: The ``multiagent`` config block (``agent_id``, ``padding`` and,
+                for block padding, ``max_phases``, ``max_lanes``, ``max_out_lanes``,
+                ``max_actions``). ``None`` means end padding with a junction ID.
         """
         self.par_env = par_env
         agents = list(par_env.possible_agents)
+        signals = par_env.unwrapped.env.traffic_signals
         self.spec_pad = PaddingSpec(
             {a: par_env.observation_space(a).shape[0] for a in agents},
             {a: par_env.action_space(a).n for a in agents},
-            agent_id=agent_id,
+            layouts={a: junction_layout(signals[a]) for a in agents},
+            ma_cfg=ma_cfg,
         )
         self.agents = self.spec_pad.agents
         self._actions = None
@@ -258,32 +353,38 @@ class SharedPolicyVecEnv(VecEnv):
         return [False] * len(self._get_indices(indices))
 
 
-def spec_from_dict_env(env, agent_id: bool = True) -> PaddingSpec:
+def spec_from_dict_env(env, ma_cfg: dict | None = None) -> PaddingSpec:
     """Build the padding spec from a dictionary environment (used at evaluation time).
 
     Args:
         env: Environment from ``signalmind.env.make_dict_env``.
-        agent_id: Must match the setting used in training.
+        ma_cfg: The ``multiagent`` config block used in training.
 
     Returns:
-        PaddingSpec: Same sizes and junction order as during training.
+        PaddingSpec: Same sizes and junction order as during training (on the
+        training network) or the matching block layout (on a new network).
     """
     return PaddingSpec(
         {ts: env.observation_spaces(ts).shape[0] for ts in env.ts_ids},
         {ts: env.action_spaces(ts).n for ts in env.ts_ids},
-        agent_id=agent_id,
+        layouts={ts: junction_layout(env.traffic_signals[ts]) for ts in env.ts_ids},
+        ma_cfg=ma_cfg,
     )
 
 
-def make_shared_act_fn(model, agent_id: bool = True):
+def make_shared_act_fn(model, ma_cfg: dict | None = None):
     """Wrap a trained shared policy as a controller for ``evaluate_controller``.
 
     Args:
         model: Stable-Baselines3 model trained on :class:`SharedPolicyVecEnv`.
-        agent_id: Must match the setting used in training.
+        ma_cfg: The ``multiagent`` config block used in training.
 
     Returns:
         Callable: ``act_fn(env, obs_dict) -> {junction_id: phase_index}``.
+
+    Raises:
+        ValueError: If the padded observation does not match the model's input size
+            (for example an end-padded policy run on a different network).
     """
     cache: dict[int, PaddingSpec] = {}
 
@@ -297,7 +398,17 @@ def make_shared_act_fn(model, agent_id: bool = True):
         Returns:
             dict: ``{junction_id: phase_index}``.
         """
-        spec = cache.setdefault(id(env), spec_from_dict_env(env, agent_id))
+        if id(env) not in cache:
+            spec = spec_from_dict_env(env, ma_cfg)
+            expected = model.observation_space.shape[0]
+            if spec.padded_dim != expected or spec.max_actions > model.action_space.n:
+                raise ValueError(
+                    f"Policy expects {expected} inputs and {model.action_space.n} actions, but this network "
+                    f"gives {spec.padded_dim} and {spec.max_actions}. Use block padding without junction "
+                    "IDs to run a policy on another network."
+                )
+            cache[id(env)] = spec
+        spec = cache[id(env)]
         if not obs_dict:
             return {}
         ids = list(obs_dict)

@@ -41,7 +41,7 @@ def test_shared_policy_trains_and_evaluates(tmp_path):
     cfg["num_seconds"] = 60  # 12 decisions per episode
     cfg["hyperparams"] = dict(cfg["hyperparams"], n_steps=12, batch_size=28, n_epochs=1)
 
-    vec = SharedPolicyVecEnv(make_parallel_env(cfg, seed=0))
+    vec = SharedPolicyVecEnv(make_parallel_env(cfg, seed=0), cfg["multiagent"])
     assert vec.num_envs == 7
     obs = vec.reset()
     assert obs.shape == (7, vec.observation_space.shape[0])
@@ -55,5 +55,5 @@ def test_shared_policy_trains_and_evaluates(tmp_path):
     assert len(log.read_text().strip().splitlines()) >= 2  # header + at least one episode
 
     metrics = evaluate_controller(dict(cfg, num_seconds=120), "test_shared", seed=100,
-                                  act_fn=make_shared_act_fn(model))
+                                  act_fn=make_shared_act_fn(model, cfg["multiagent"]))
     assert metrics["arrived"] > 0

@@ -14,10 +14,13 @@ Examples::
         --timesteps 8000 --minutes 5
 
     # all training seeds listed in the config, using libsumo for speed
+    # (libsumo cannot be combined with a validation block)
     python scripts/train_multi.py --config configs/ppo_ingolstadt7_shared.yaml --all-seeds --libsumo
 
 Output per seed, in ``results/<run_name>/seed<k>/``: ``model.zip``,
-``episodes.csv``, ``config.yaml`` and TensorBoard logs in ``tb/``, the same
+``episodes.csv``, ``config.yaml`` and TensorBoard logs in ``tb/`` (plus
+``best_model.zip`` and ``validation.csv`` if the config has a ``validation``
+block), the same
 layout as ``scripts/train.py``, so ``evaluate_agent.py`` and ``plot_curves.py``
 work unchanged. Note that ``timesteps`` counts one step per junction per decision.
 """
@@ -55,7 +58,8 @@ def train_one(cfg: dict, seed: int) -> str:
 
     Args:
         cfg: Experiment config (environment blocks plus ``algo``, ``timesteps``,
-            ``hyperparams`` and optional ``multiagent.agent_id``).
+            ``hyperparams``, an optional ``multiagent`` block and an optional
+            ``validation`` block).
         seed: Training seed. Used for SUMO's random numbers and the network weights.
 
     Returns:
@@ -65,15 +69,15 @@ def train_one(cfg: dict, seed: int) -> str:
     from stable_baselines3.common.vec_env import VecMonitor
 
     from signalmind.env import make_parallel_env
-    from signalmind.multiagent import SharedPolicyVecEnv
-    from signalmind.training import EpisodeLogger, build_model, run_dir
+    from signalmind.multiagent import SharedPolicyVecEnv, make_shared_act_fn
+    from signalmind.training import build_model, make_callbacks, run_dir
 
     out = run_dir(cfg, seed)
     with open(os.path.join(out, "config.yaml"), "w") as f:
         yaml.safe_dump(dict(cfg, seed=seed), f, sort_keys=False)
 
-    agent_id = cfg.get("multiagent", {}).get("agent_id", True)
-    env = VecMonitor(SharedPolicyVecEnv(make_parallel_env(cfg, seed=seed), agent_id=agent_id))
+    ma_cfg = cfg.get("multiagent") or {}
+    env = VecMonitor(SharedPolicyVecEnv(make_parallel_env(cfg, seed=seed), ma_cfg))
     model = build_model(cfg, env, seed, tensorboard_log=os.path.join(out, "tb"))
 
     start = time.time()
@@ -83,7 +87,7 @@ def train_one(cfg: dict, seed: int) -> str:
     )
     model.learn(
         total_timesteps=int(cfg["timesteps"]),
-        callback=EpisodeLogger(os.path.join(out, "episodes.csv")),
+        callback=make_callbacks(cfg, out, lambda m: make_shared_act_fn(m, ma_cfg)),
         tb_log_name=cfg["algo"],
     )
     path = os.path.join(out, "model.zip")

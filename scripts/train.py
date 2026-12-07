@@ -13,7 +13,8 @@ Examples::
 
 Output per seed, in ``results/<run_name>/seed<k>/``: ``model.zip``,
 ``episodes.csv`` (one row per training episode), ``config.yaml`` and
-TensorBoard logs in ``tb/``. View the logs with::
+TensorBoard logs in ``tb/`` (plus ``best_model.zip`` and ``validation.csv``
+if the config has a ``validation`` block). View the logs with::
 
     tensorboard --logdir results/<run_name>
 """
@@ -60,7 +61,7 @@ def train_one(cfg: dict, seed: int) -> str:
     from stable_baselines3.common.monitor import Monitor
 
     from signalmind.env import make_single_env
-    from signalmind.training import EpisodeLogger, build_model, run_dir
+    from signalmind.training import build_model, make_act_fn, make_callbacks, run_dir
 
     out = run_dir(cfg, seed)
     with open(os.path.join(out, "config.yaml"), "w") as f:
@@ -73,7 +74,7 @@ def train_one(cfg: dict, seed: int) -> str:
     print(f"[{cfg['run_name']} seed {seed}] training {cfg['algo']} for {cfg['timesteps']} steps ...")
     model.learn(
         total_timesteps=int(cfg["timesteps"]),
-        callback=EpisodeLogger(os.path.join(out, "episodes.csv")),
+        callback=make_callbacks(cfg, out, make_act_fn),
         tb_log_name=cfg["algo"],
     )
     path = os.path.join(out, "model.zip")

@@ -9,10 +9,15 @@ An experiment config is the environment config (the blocks of
     algo: ppo                 # ppo | dqn
     timesteps: 100000         # total environment steps to train for
     hyperparams: {...}        # passed straight to the Stable-Baselines3 constructor
+    validation:               # optional: keep the best checkpoint
+      every: 50000            # training steps between validation runs
+      seed: 50                # a seed used neither for training nor for evaluation
 
 Folder layout of one run::
 
-    results/<run_name>/seed<k>/model.zip      trained weights
+    results/<run_name>/seed<k>/model.zip      trained weights (end of training)
+    results/<run_name>/seed<k>/best_model.zip best weights on the validation seed (optional)
+    results/<run_name>/seed<k>/validation.csv one row per validation run (optional)
     results/<run_name>/seed<k>/episodes.csv   one row per training episode
     results/<run_name>/seed<k>/config.yaml    exact config used
     results/<run_name>/seed<k>/tb/            TensorBoard logs
@@ -213,3 +218,98 @@ class EpisodeLogger(BaseCallback):
         """Close the CSV file."""
         if self._file:
             self._file.close()
+
+
+class BestModelCallback(BaseCallback):
+    """Score the policy on a validation seed during training and keep the best weights.
+
+    Every ``every`` training steps (and once more at the end) one full episode
+    is run on ``seed`` with ``evaluate_controller``, the same code that scores
+    the final agents. If the mean delay is the lowest so far, the model is
+    saved as ``best_model.zip``. Each run adds one row to ``validation.csv``.
+
+    The validation seed must differ from the training seeds and the evaluation
+    seeds, otherwise choosing the best checkpoint would leak test information.
+    It needs a second SUMO instance, so it does not work with libsumo.
+    """
+
+    def __init__(self, cfg: dict[str, Any], out_dir: str, every: int, seed: int, act_fn_factory):
+        """Create the callback.
+
+        Args:
+            cfg: Experiment config (its environment settings are used for validation).
+            out_dir: Run folder where ``best_model.zip`` and ``validation.csv`` are written.
+            every: Training steps between validation runs.
+            seed: Validation seed.
+            act_fn_factory: ``factory(model) -> act_fn`` that turns the model into a
+                controller, e.g. :func:`make_act_fn`.
+        """
+        super().__init__()
+        self.cfg = cfg
+        self.out_dir = out_dir
+        self.every = int(every)
+        self.seed = int(seed)
+        self.act_fn_factory = act_fn_factory
+        self.best = float("inf")
+        self._next = self.every
+        self._rows: list[dict] = []
+
+    def _validate(self) -> None:
+        """Run one validation episode, log it and save the model if it is the best so far."""
+        from .evaluate import evaluate_controller
+
+        m = evaluate_controller(self.cfg, "validation", self.seed, self.act_fn_factory(self.model))
+        delay = float(m.get("mean_delay", float("inf")))
+        is_best = delay < self.best
+        if is_best:
+            self.best = delay
+            self.model.save(os.path.join(self.out_dir, "best_model.zip"))
+        row = {"timesteps": self.num_timesteps, "mean_delay": delay, "mean_wait": m.get("mean_wait"),
+               "arrived": m.get("arrived"), "best": is_best}
+        self._rows.append(row)
+        with open(os.path.join(self.out_dir, "validation.csv"), "w", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=list(row))
+            writer.writeheader()
+            writer.writerows(self._rows)
+        self.logger.record("validation/mean_delay", delay)
+        print(f"  validation at {self.num_timesteps} steps: mean delay {delay:.2f} s" + (" (best)" if is_best else ""),
+              flush=True)
+
+    def _on_step(self) -> bool:
+        """Validate when the next checkpoint step is reached.
+
+        Returns:
+            bool: Always ``True`` (never stop training early).
+        """
+        if self.num_timesteps >= self._next:
+            self._validate()
+            self._next += self.every
+        return True
+
+    def _on_training_end(self) -> None:
+        """Validate the final weights too, so the best checkpoint can be the last one."""
+        if not self._rows or self._rows[-1]["timesteps"] != self.num_timesteps:
+            self._validate()
+
+
+def make_callbacks(cfg: dict[str, Any], out_dir: str, act_fn_factory) -> list[BaseCallback]:
+    """Build the training callbacks requested by a config.
+
+    Args:
+        cfg: Experiment config. A ``validation`` block switches on best-checkpoint saving.
+        out_dir: Run folder.
+        act_fn_factory: ``factory(model) -> act_fn`` used for validation.
+
+    Returns:
+        list: :class:`EpisodeLogger`, plus :class:`BestModelCallback` if configured.
+
+    Raises:
+        RuntimeError: If validation is requested together with libsumo.
+    """
+    callbacks: list[BaseCallback] = [EpisodeLogger(os.path.join(out_dir, "episodes.csv"))]
+    val = cfg.get("validation")
+    if val:
+        if "LIBSUMO_AS_TRACI" in os.environ:
+            raise RuntimeError("Validation needs a second SUMO instance; run without --libsumo.")
+        callbacks.append(BestModelCallback(cfg, out_dir, val.get("every", 50000), val.get("seed", 50), act_fn_factory))
+    return callbacks
