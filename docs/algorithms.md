@@ -160,7 +160,108 @@ Coordinated agents for E5 add each neighbour's phase and queue to the
 observation (Member 1, `observations.py`). The shared policy works unchanged with
 that because padding adapts to any observation length.
 
-## 6. Protocol that keeps the comparison fair
+## 6. Choosing the checkpoint on a validation seed
+
+A policy's performance during training goes up and down, so the weights at the
+very end are not always the best ones. The first `ingolstadt7` run had its lowest
+waiting time around 200 000 steps and got worse afterwards. With a `validation`
+block in the config, `BestModelCallback` (`src/signalmind/training.py`) runs one
+full episode every `every` steps on **validation seed 50**, scores it with the same
+`evaluate_controller` code as the final evaluation, and saves `best_model.zip`
+whenever the mean delay is the lowest so far.
+
+Seed 50 is neither a training seed (0 to 4) nor an evaluation seed (100 to 104).
+Choosing the checkpoint on an evaluation seed would let test information leak
+into the model choice and make the results look better than they are.
+`evaluate_agent.py --checkpoint best` scores the selected weights, and
+`--checkpoint final` scores the last ones, so the effect of the selection can be
+reported separately.
+
+`configs/ppo_ingolstadt7_shared_v2.yaml` is the second attempt at E5. It is the
+same as the first except for two changes: a learning rate of 1e-4 instead of 3e-4
+(smaller, steadier updates) and checkpoint selection.
+
+## 7. Transfer to a new city (experiment E8)
+
+E8 trains on Ingolstadt and tests on Cologne without any retraining. That
+needs one network that accepts every junction of both cities. End padding
+(section 5) is not enough: lane values land at different positions on different
+networks, so the network would read Cologne's numbers as if they were other
+quantities. The junction ID has the same problem, because Cologne's junctions
+were never seen in training.
+
+**Block padding** (`padding: blocks`) solves this. Each part of the observation
+is padded separately to a fixed size that fits every junction of both cities:
+
+| Part | Size at a junction | Fixed slot size |
+|---|---|---|
+| Phase one-hot | number of green phases (2 to 4) | 4 |
+| Can-switch flag | 1 | 1 |
+| Lane density | incoming lanes (2 to 12) | 12 |
+| Lane queue | incoming lanes | 12 |
+| Exit-lane density | exit lanes (3 to 8) | 8 |
+| Time in phase | 1 | 1 |
+| Route forecast | incoming lanes | 12 |
+
+Every input position then always means the same kind of value, and the network
+has 50 inputs and 4 actions on every network. A junction with fewer phases maps
+an action that is too large back into range with modulo. The junction ID is
+switched off.
+
+Two training configs are used: `ppo_ingolstadt1_transfer.yaml` (one junction, tested
+on `cologne1`) and `ppo_ingolstadt7_transfer.yaml` (7 junctions, tested on
+`cologne3` and `cologne8`). The best checkpoint is chosen on an Ingolstadt
+validation seed, never on Cologne, so nothing about Cologne is used before testing.
+
+**Limits of this transfer.** Lanes are put in the order SUMO lists them, and phase
+*k* at one junction is not the same movement as phase *k* at another. The policy
+can therefore only transfer general rules, such as "serve the phase whose lanes
+have long queues", and not exact timings. The results show how far that goes.
+
+## 8. Results so far
+
+All numbers are means over 5 trained models x 5 unseen evaluation seeds (100 to
+104); baselines run on the same seeds. Full tables are in `docs/figures/`.
+
+**E1/E2, `ingolstadt1` (mean delay in seconds):** fixed-time 27.6, max-pressure
+13.3, **PPO 12.8**, DQN 14.9. PPO beats max-pressure on 4 of 5 seeds; DQN is worse
+than max-pressure on every seed and less stable during training.
+
+**E5, `ingolstadt7` shared policy (mean delay in seconds):**
+
+| Controller | Mean delay | Vehicles arrived | Max wait |
+|---|---|---|---|
+| Fixed-time | 107.5 | 2 791 | 1 075 |
+| Max-pressure | **33.6** | 2 769 | 640 |
+| Shared PPO, first run (final weights) | 44.1 | 2 655 | 1 234 |
+| Shared PPO v2 (lr 1e-4, best checkpoint) | 37.2 | 2 736 | 1 949 |
+| Shared PPO v2, final weights | 39.5 | 2 799 | 783 |
+| Shared PPO, block layout (best checkpoint) | 37.1 | **2 890** | **619** |
+
+The second attempt removed the bad seed of the first run (all seeds now 35 to 39 s)
+and cut the delay by 16 %, but max-pressure is still about 10 % better on mean
+delay. Choosing the checkpoint by mean delay alone can pick policies that make a
+few vehicles wait very long (max wait 1 949 s); the fairness reward term (E4) is
+the intended fix.
+
+**E8, trained on Ingolstadt, tested on Cologne without retraining (mean delay in seconds):**
+
+| Test network | Fixed-time | Max-pressure | Transferred PPO |
+|---|---|---|---|
+| `ingolstadt1` (home network) | 27.6 | 13.3 | 13.1 |
+| `cologne1` | 38.8 | 19.6 | 669.4 (only 529 of ~2 000 vehicles arrive) |
+| `cologne3` | 34.5 | 20.3 | 145.8 |
+| `cologne8` | 47.9 | 26.6 | 110.6 |
+
+Transfer fails: the policies are worse than fixed-time on every Cologne network.
+Counting the chosen phases shows why: on `cologne1` the policies pick one phase
+almost all the time (for example phase 0 in 237 of 240 decisions), so the other
+approaches are never served. On Ingolstadt the same models use every phase. Phase
+numbers and lane order mean different things on another network, so the
+learned rules do not carry over. A max-green rule (Member 1, `wrappers.py`) would
+prevent the starvation.
+
+## 9. Protocol that keeps the comparison fair
 
 * Each configuration is trained with 5 seeds (`train_seeds: [0, 1, 2, 3, 4]`).
   The seed sets SUMO's random numbers and the network's initial weights.
@@ -174,7 +275,7 @@ that because padding adapts to any observation length.
 * Results are reported as mean and standard deviation, including the cases where
   RL loses to max-pressure.
 
-## 7. Commands
+## 10. Commands
 
     python scripts/train.py --config configs/ppo_ingolstadt1.yaml --all-seeds --libsumo
     python scripts/train.py --config configs/dqn_ingolstadt1.yaml --all-seeds --libsumo
@@ -183,3 +284,7 @@ that because padding adapts to any observation length.
     python scripts/plot_curves.py --runs results/ppo_ingolstadt1 results/dqn_ingolstadt1 --out docs/figures/curves_ingolstadt1.png
     python scripts/train_multi.py --config configs/ppo_ingolstadt7_shared.yaml --all-seeds --libsumo
     python scripts/evaluate_agent.py --config configs/ppo_ingolstadt7_shared.yaml --baselines
+    python scripts/train_multi.py --config configs/ppo_ingolstadt7_shared_v2.yaml --all-seeds
+    python scripts/evaluate_agent.py --config configs/ppo_ingolstadt7_shared_v2.yaml --checkpoint best --baselines
+    python scripts/train_multi.py --config configs/ppo_ingolstadt7_transfer.yaml --all-seeds
+    python scripts/evaluate_agent.py --config configs/ppo_ingolstadt7_transfer.yaml --checkpoint best --scenario cologne8 --baselines
