@@ -268,22 +268,35 @@ term (E4) is the intended fix. Training curves:
 Earlier runs without the max-green rule, for reference: first shared run 44.1 s,
 v2 best 37.2 s (max wait 1 949 s), block-layout model 37.1 s.
 
-**E8, trained on Ingolstadt, tested on Cologne without retraining (mean delay in seconds; runs made before the max-green rule):**
+**E8, trained on Ingolstadt, tested on Cologne without retraining (mean delay in seconds, mean ± std over 5 models × 5 test seeds, best checkpoint):**
 
-| Test network | Fixed-time | Max-pressure | Transferred PPO |
-|---|---|---|---|
-| `ingolstadt1` (home network) | 27.6 | 13.3 | 13.1 |
-| `cologne1` | 38.8 | 19.6 | 669.4 (only 529 of ~2 000 vehicles arrive) |
-| `cologne3` | 34.5 | 20.3 | 145.8 |
-| `cologne8` | 47.9 | 26.6 | 110.6 |
+| Test network | Fixed-time | Max-pressure | PPO before max-green rule | Same models, rule on at test time | PPO retrained with the rule |
+|---|---|---|---|---|---|
+| `ingolstadt1` (home) | 27.6 | 13.4 | 13.1 | - | 13.2 ± 0.5 |
+| `cologne1` | 38.8 | 19.4 | 669.4 | 190.9 ± 98.1 | 292.6 ± 95.1 (949 of ~2 000 vehicles arrive) |
+| `ingolstadt7` (home) | 107.5 | 34.6 | 37.1 | - | 35.0 ± 1.1 (max wait 256 s, max-pressure 657 s) |
+| `cologne3` | 34.5 | 19.8 | 145.8 | 122.5 ± 86.9 | 174.7 ± 111.9 |
+| `cologne8` | 47.9 | 27.0 | 110.6 | 81.2 ± 64.1 | 132.5 ± 70.1 |
 
-Transfer fails: the policies are worse than fixed-time on every Cologne network.
-Counting the chosen phases shows why: on `cologne1` the policies pick one phase
-almost all the time (for example phase 0 in 237 of 240 decisions), so the other
-approaches are never served. On Ingolstadt the same models use every phase. Phase
-numbers and lane order mean different things on another network, so the
-learned rules do not carry over. The max-green rule (Member 1, `wrappers.py`)
-now prevents this starvation; repeating E8 with it switched on is the next step.
+On the home networks the retrained models match max-pressure: 13.2 against 13.4 s
+on `ingolstadt1` (better on 14 of 25 model–seed pairs), and 35.0 against 34.6 s on
+`ingolstadt7`. On `ingolstadt7` they also cut the longest wait from 657 s to 256 s
+and let about 180 more vehicles finish.
+
+Transfer still fails. No transferred model beats max-pressure on any Cologne
+network (0 of 25 pairs on each), and most are worse than fixed-time. Results differ
+a lot between training seeds: on `cologne3` two models reach about 49 s and the
+other three 200–305 s; on `cologne1` the best model gets 161 s and the worst 450 s.
+The max-green rule removes the worst case before it (one phase kept green
+forever), but the models still serve the wrong approaches. Their policies rely on
+phase numbers and lane order, which mean something different on another network.
+Retraining with the rule did not help over switching it on at test time only.
+Real transfer needs an observation that does not depend on how SUMO numbers phases
+and lanes, for example features built per movement and a policy shared across
+movements.
+
+Files: `docs/figures/ppo_ingolstadt*_transfer_eval*_best.csv` (retrained models)
+and `docs/figures/e8_old_models_rule_cologne*.csv` (old models, rule on at test time).
 
 ## 9. Protocol that keeps the comparison fair
 
