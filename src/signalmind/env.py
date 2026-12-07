@@ -7,12 +7,15 @@ A config is a plain dictionary (normally loaded from a YAML file in ``configs/``
 
     cfg = {
         "scenario": "ingolstadt1",
-        "signal": {"delta_time": 5, "yellow_time": 3, "min_green": 10, "max_green": 60},
-        "observation": {"forecast": "none", "sensor_dropout": 0.0},
+        "signal": {"delta_time": 5, "yellow_time": 3, "min_green": 10, "max_green": 60,
+                   "enforce_max_green": False},
+        "observation": {"forecast": "none", "sensor_dropout": 0.0, "neighbours": False},
         "reward": {"type": "combined", "wait": 1.0, "pressure": 0.0},
     }
 
-Only ``scenario`` is required; everything else has a default.
+Only ``scenario`` is required; everything else has a default. With
+``signal.enforce_max_green: true`` every environment built here switches a
+phase that has been green for ``max_green`` seconds (see ``wrappers.py``).
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from sumo_rl import SumoEnvironment
 from .observations import make_observation_class
 from .rewards import RewardWeights, make_combined_reward
 from .scenarios import get_scenario
+from .wrappers import enforce_max_green
 
 
 def build_env_kwargs(cfg: dict[str, Any], seed: int | None = None, out_csv: str | None = None) -> dict[str, Any]:
@@ -64,6 +68,8 @@ def build_env_kwargs(cfg: dict[str, Any], seed: int | None = None, out_csv: str 
             forecast_mode=obs_cfg.get("forecast", "none"),
             dropout=obs_cfg.get("sensor_dropout", 0.0),
             seed=seed,
+            neighbours=obs_cfg.get("neighbours", False),
+            neighbour_distance=obs_cfg.get("neighbour_distance", 500.0),
         ),
         sumo_seed=seed if seed is not None else "random",
         use_gui=cfg.get("gui", False),
@@ -71,6 +77,18 @@ def build_env_kwargs(cfg: dict[str, Any], seed: int | None = None, out_csv: str 
         sumo_warnings=False,
         time_to_teleport=cfg.get("time_to_teleport", 300),
     )
+
+
+def _max_green_on(cfg: dict[str, Any]) -> bool:
+    """Tell whether the config asks for the maximum-green rule.
+
+    Args:
+        cfg: Project config dictionary.
+
+    Returns:
+        bool: ``signal.enforce_max_green`` (default ``False``).
+    """
+    return bool(cfg.get("signal", {}).get("enforce_max_green", False))
 
 
 def make_single_env(cfg: dict[str, Any], seed: int | None = None, out_csv: str | None = None, **overrides):
@@ -91,7 +109,8 @@ def make_single_env(cfg: dict[str, Any], seed: int | None = None, out_csv: str |
     """
     kw = build_env_kwargs(cfg, seed, out_csv)
     kw.update(overrides)
-    return SumoEnvironment(single_agent=True, **kw)
+    env = SumoEnvironment(single_agent=True, **kw)
+    return enforce_max_green(env) if _max_green_on(cfg) else env
 
 
 def make_dict_env(cfg: dict[str, Any], seed: int | None = None, fixed_ts: bool = False, **overrides):
@@ -112,7 +131,8 @@ def make_dict_env(cfg: dict[str, Any], seed: int | None = None, fixed_ts: bool =
     """
     kw = build_env_kwargs(cfg, seed)
     kw.update(overrides)
-    return SumoEnvironment(single_agent=False, fixed_ts=fixed_ts, **kw)
+    env = SumoEnvironment(single_agent=False, fixed_ts=fixed_ts, **kw)
+    return enforce_max_green(env) if _max_green_on(cfg) else env
 
 
 def make_parallel_env(cfg: dict[str, Any], seed: int | None = None, **overrides):
@@ -130,4 +150,7 @@ def make_parallel_env(cfg: dict[str, Any], seed: int | None = None, **overrides)
     """
     kw = build_env_kwargs(cfg, seed)
     kw.update(overrides)
-    return sumo_rl.parallel_env(**kw)
+    env = sumo_rl.parallel_env(**kw)
+    if _max_green_on(cfg):
+        enforce_max_green(env.unwrapped.env)
+    return env

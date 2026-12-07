@@ -220,4 +220,6 @@ __marimo__/
 .streamlit/secrets.toml
 
 /results
-/docs
+/docs/*
+!/docs/algorithms.md
+!/docs/figures/

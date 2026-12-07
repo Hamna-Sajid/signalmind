@@ -1,4 +1,4 @@
-"""Run the non-RL baseline controllers and save a results table.
+"""Run the non-RL baseline controllers (fixed-time, max-pressure, actuated, random) and save a results table.
 
 Examples::
 
@@ -37,14 +37,14 @@ def parse_args():
     Returns:
         argparse.Namespace: The parsed options.
     """
-    p = argparse.ArgumentParser(description="Run fixed-time, max-pressure and random baselines.")
+    p = argparse.ArgumentParser(description="Run fixed-time, max-pressure, actuated and random baselines.")
     p.add_argument("--config", default="configs/env_default.yaml", help="environment config (YAML)")
     p.add_argument("--scenario", default=None, help="override the scenario in the config")
     p.add_argument("--seeds", type=int, nargs="+", default=[0], help="one run per seed")
     p.add_argument("--minutes", type=int, default=None, help="shorten the episode for quick tests")
     p.add_argument(
-        "--controllers", nargs="+", default=["fixed_time", "max_pressure", "random"],
-        choices=["fixed_time", "max_pressure", "random"],
+        "--controllers", nargs="+", default=["fixed_time", "max_pressure", "actuated", "random"],
+        choices=["fixed_time", "max_pressure", "actuated", "random"],
     )
     p.add_argument("--out", default=None, help="output CSV (default: results/baselines_<scenario>.csv)")
     return p.parse_args()
