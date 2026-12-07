@@ -12,7 +12,7 @@ signal:
   yellow_time: 3
   min_green: 10
   max_green: 60
-  enforce_max_green: false   # these results were made before the max-green rule existed
+  enforce_max_green: true    # switch a phase that has been green for 60 s (stops one approach being starved)
 
 observation:
   forecast: none
