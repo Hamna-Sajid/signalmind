@@ -223,6 +223,10 @@ have long queues", and not exact timings. The results show how far that goes.
 All numbers are means over 5 trained models x 5 unseen evaluation seeds (100 to
 104); baselines run on the same seeds. Full tables are in `docs/figures/`.
 
+This section covers E1, E2, E5 and E8. The route-forecast, reward, demand,
+robustness and emergency-vehicle experiments (E3, E4, E6, E7, E9) are in
+`docs/experiments.md`.
+
 All runs below use the maximum-green rule (60 s) and the sorted exit-lane
 order (Member 1, `wrappers.py` and `observations.py`). Baselines for every
 scenario are in `docs/figures/baselines_summary.md`.

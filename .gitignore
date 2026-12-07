@@ -222,4 +222,5 @@ __marimo__/
 /results
 /docs/*
 !/docs/algorithms.md
+!/docs/experiments.md
 !/docs/figures/
