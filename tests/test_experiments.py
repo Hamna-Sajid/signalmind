@@ -35,3 +35,14 @@ def test_reward_ablation_switches_off_one_term_each():
             assert reward[term] == 0.0
             assert {k: v for k, v in reward.items() if k != term} == \
                 {k: v for k, v in rx.FULL_REWARD.items() if k != term}
+
+
+def test_training_stress_is_not_carried_into_the_test():
+    """A model trained under stress is tested only under the stress of the test condition."""
+    robust = rx.variant_config("E7", "robust", rx.EXPERIMENTS["E7"]["variants"]["robust"])
+    assert robust.get("stress") and robust["observation"]["sensor_dropout"] > 0
+    normal = rx.test_config(robust, rx.EXPERIMENTS["E7"]["conditions"]["normal"])
+    assert not normal.get("stress") and normal["observation"]["sensor_dropout"] == 0.0
+    drop = rx.test_config(robust, rx.EXPERIMENTS["E7"]["conditions"]["dropout_0.3"])
+    assert not drop.get("stress") and drop["observation"]["sensor_dropout"] == 0.3
+    assert robust["observation"]["sensor_dropout"] == 0.1  # the training config is not changed

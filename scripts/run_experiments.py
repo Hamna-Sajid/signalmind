@@ -212,6 +212,26 @@ def deep_merge(base: dict, changes: dict) -> dict:
     return out
 
 
+def test_config(cfg: dict, condition: dict) -> dict:
+    """Build the config for testing a model under one condition.
+
+    Stress and sensor dropout used during training belong to the training run, not
+    to the test: they are removed first, so every model meets exactly the
+    conditions named by the test.
+
+    Args:
+        cfg: Config the model was trained with.
+        condition: Changes that define the test condition.
+
+    Returns:
+        dict: A new config for the evaluation.
+    """
+    clean = copy.deepcopy(cfg)
+    clean.pop("stress", None)
+    clean.setdefault("observation", {})["sensor_dropout"] = 0.0
+    return deep_merge(clean, condition)
+
+
 def load_yaml(path: str) -> dict:
     """Read a YAML config and give it a ``run_name`` (the file name) if it has none.
 
@@ -330,7 +350,7 @@ def plan(exps: list[str], args) -> tuple[list[tuple], list[tuple]]:
                 out = os.path.join(out_dir, f"{vname}__{cname}.csv")
                 if os.path.exists(out) and not args.force:
                     continue
-                eval_cfg = write_config(deep_merge(cfg, cchanges), f"{exp}_{vname}__{cname}", args.prefix)
+                eval_cfg = write_config(test_config(cfg, cchanges), f"{exp}_{vname}__{cname}", args.prefix)
                 cmd = [PY, "scripts/evaluate_agent.py", "--config", eval_cfg, "--checkpoint", args.checkpoint,
                        "--out", out, *eval_extra]
                 eval_jobs.append((f"eval_{exp}_{vname}__{cname}", cmd, out))
@@ -340,7 +360,7 @@ def plan(exps: list[str], args) -> tuple[list[tuple], list[tuple]]:
                 out = os.path.join(out_dir, f"baselines__{cname}.csv")
                 if os.path.exists(out) and not args.force:
                     continue
-                eval_cfg = write_config(deep_merge(base_cfg, cchanges), f"{exp}_baselines__{cname}", args.prefix)
+                eval_cfg = write_config(test_config(base_cfg, cchanges), f"{exp}_baselines__{cname}", args.prefix)
                 cmd = [PY, "scripts/evaluate_agent.py", "--config", eval_cfg, "--baselines-only",
                        "--controllers", *BASELINES, "--out", out, *eval_extra]
                 eval_jobs.append((f"eval_{exp}_baselines__{cname}", cmd, out))
