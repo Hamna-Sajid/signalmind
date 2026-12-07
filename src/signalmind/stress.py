@@ -38,8 +38,12 @@ How each condition is made:
   other vehicles make way and it may pass red lights slowly, like in reality.
   Its travel time is reported by ``evaluate.py`` (``emergency_travel_time``).
 
-Events are drawn from their own random generator, seeded with the SUMO seed, so
-a controller comparison sees the same events on the same seed. The pack is
+Events are seeded with the SUMO seed, and every kind of event has its own random
+stream, so a controller comparison sees the same events on the same seed: the
+moments of blockages and emergency calls are drawn once per simulated second,
+whatever the traffic does, and whether a car is converted depends only on its
+ID. (Which car gets blocked, and which route an emergency vehicle takes, still
+depend on the traffic at that moment.) The pack is
 applied by wrapping two methods of one ``SumoEnvironment`` object (the same
 technique as ``wrappers.py``), so it works for the single-agent, dictionary and
 PettingZoo environments and for every controller, including fixed time.
@@ -49,6 +53,7 @@ from __future__ import annotations
 
 import os
 import types
+import zlib
 from dataclasses import dataclass, fields
 from typing import Any
 
@@ -220,7 +225,9 @@ class StressEvents:
 
     def reset(self) -> None:
         """Start a new run: reseed the random numbers and clear the counters."""
-        self.rng = np.random.default_rng(self.seed)
+        root = np.random.SeedSequence(self.seed)
+        self.base_seed = int(root.generate_state(1)[0])  # also fixed when seed is None
+        self.rng_emergency, self.rng_block, self.rng_pick = (np.random.default_rng(s) for s in root.spawn(3))
         self.blocked: dict[str, float] = {}  # vehicle -> time to release it
         self.pending_emergency = 0
         self.stats = {"motorcycles": 0, "rickshaws": 0, "violators": 0, "blockages": 0, "emergency": 0}
@@ -233,7 +240,7 @@ class StressEvents:
             veh: Vehicle ID.
         """
         sc = self.sc
-        u = self.rng.random()
+        u = np.random.default_rng([self.base_seed, zlib.crc32(veh.encode())]).random()  # same car, same draw
         for share, vtype, key in ((sc.motorcycle_share, MOTORCYCLE, "motorcycles"),
                                   (sc.rickshaw_share, RICKSHAW, "rickshaws"),
                                   (sc.violator_share, VIOLATOR, "violators")):
@@ -250,13 +257,13 @@ class StressEvents:
             sumo: TraCI connection.
             now: Current simulation time.
         """
-        for lane in self.rng.permutation(self.lanes):  # first lane with a suitable car
+        for lane in self.rng_pick.permutation(self.lanes):  # first lane with a suitable car
             length = sumo.lane.getLength(lane)
             cars = [v for v in sumo.lane.getLastStepVehicleIDs(lane)
                     if v not in self.blocked and sumo.vehicle.getTypeID(v) != EMERGENCY
                     and sumo.vehicle.getLanePosition(v) < length - 30.0]
             if cars:
-                veh = cars[int(self.rng.integers(len(cars)))]
+                veh = cars[int(self.rng_pick.integers(len(cars)))]
                 sumo.vehicle.setSpeed(veh, 0.0)
                 sumo.vehicle.setColor(veh, (255, 120, 0, 255))
                 self.blocked[veh] = now + self.sc.blockage_duration
@@ -299,7 +306,7 @@ class StressEvents:
         """
         sc = self.sc
         now = sumo.simulation.getTime()
-        if sc.emergency_per_hour > 0 and self.rng.random() < sc.emergency_per_hour / 3600.0:
+        if sc.emergency_per_hour > 0 and self.rng_emergency.random() < sc.emergency_per_hour / 3600.0:
             self.pending_emergency += 1
         for veh in sumo.simulation.getDepartedIDList():
             if veh.startswith("sm_ev_") or sumo.vehicle.getVehicleClass(veh) != "passenger":
@@ -310,7 +317,7 @@ class StressEvents:
             self._convert(sumo, veh)
         if self.blocked:
             self._release_blockages(sumo, now)
-        if sc.blockages_per_hour > 0 and self.rng.random() < sc.blockages_per_hour / 3600.0:
+        if sc.blockages_per_hour > 0 and self.rng_block.random() < sc.blockages_per_hour / 3600.0:
             self._start_blockage(sumo, now)
 
 

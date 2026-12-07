@@ -69,6 +69,27 @@ def test_events_repeat_with_the_same_seed():
     assert run() == run()
 
 
+def test_event_times_do_not_depend_on_the_controller():
+    """Emergency calls come at the same moments whatever the signals do."""
+    cfg = dict(CFG, num_seconds=600, stress={"emergency_per_hour": 120, "motorcycle_share": 0.3})
+
+    def calls(fixed):
+        """Record the simulation times at which emergency vehicles are requested."""
+        env = make_dict_env(cfg, seed=5, fixed_ts=fixed)
+        env.reset()
+        ev, times, last = env.stress_events, [], 0
+        for _ in range(100):
+            env.step({} if fixed else {t: 0 for t in env.ts_ids})  # phase 0 only: very different traffic
+            n = ev.stats["emergency"] + ev.pending_emergency
+            if n != last:
+                times.append(env.sumo.simulation.getTime() // 5)
+                last = n
+        env.close()
+        return times
+
+    assert calls(True) == calls(False)
+
+
 def test_evaluation_reports_emergency_vehicles_and_keeps_tripinfo():
     """Stress options and the evaluation's tripinfo output work together."""
     m = evaluate_controller(dict(CFG, stress={"emergency_per_hour": 60, "demand_scale": 1.2}), "fixed_time", 0)
