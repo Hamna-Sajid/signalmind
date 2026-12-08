@@ -69,7 +69,7 @@ was installed with the official installer instead, set `SUMO_HOME` to its folder
 ## Usage
 
 Every run is described by a YAML file in `configs/`; defaults are in
-`configs/env_default.yaml`. Results go to `results/`, which is not committed.
+`configs/env_default.yaml`. Results go to `results/`. The trained models and raw results of every experiment are committed there, so they can be tested again without retraining.
 Every script starts with usage examples in its docstring.
 
 **Baselines** (fixed-time, actuated, max-pressure, random):
