@@ -219,7 +219,11 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-/results
+/results/_gui/
+/results/_stress/
+/results/_tripinfo/
+/results/_frames/
+/results/logs/
 /docs/*
 !/docs/algorithms.md
 !/docs/experiments.md

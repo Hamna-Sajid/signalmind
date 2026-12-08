@@ -1,0 +1,47 @@
+scenario: ingolstadt1
+signal:
+  delta_time: 5
+  yellow_time: 3
+  min_green: 10
+  max_green: 60
+  enforce_max_green: true
+observation:
+  forecast: oracle
+  sensor_dropout: 0.0
+reward:
+  type: combined
+  wait: 1.0
+  pressure: 0.0
+  switch: 0.0
+  fair: 0.0
+  spill: 0.0
+algo: ppo
+timesteps: 100000
+train_seeds:
+- 0
+- 1
+- 2
+- 3
+- 4
+eval_seeds:
+- 100
+- 101
+- 102
+- 103
+- 104
+hyperparams:
+  learning_rate: 0.0003
+  n_steps: 1024
+  batch_size: 64
+  n_epochs: 10
+  gamma: 0.99
+  gae_lambda: 0.95
+  clip_range: 0.2
+  ent_coef: 0.01
+  vf_coef: 0.5
+  max_grad_norm: 0.5
+  net_arch:
+  - 64
+  - 64
+run_name: e3_oracle
+seed: 2
